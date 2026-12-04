@@ -1,0 +1,36 @@
+{
+  "name": "undobench",
+  "version": "0.1.0",
+  "private": false,
+  "description": "Neutral, adversarial test harness that replays real AI-agent filesystem disasters against undo/checkpoint safety nets and measures what they actually recover.",
+  "license": "Apache-2.0",
+  "author": "Praneshrajan",
+  "bin": {
+    "undobench": "dist/cli.js"
+  },
+  "main": "dist/runner.js",
+  "files": [
+    "dist/",
+    "scenario-scripts/",
+    "METHODOLOGY.md",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "jest -c jest.config.js --runInBand"
+  },
+  "keywords": [
+    "ai-agents",
+    "claude-code",
+    "checkpoint",
+    "undo",
+    "rollback",
+    "benchmark",
+    "safety",
+    "filesystem"
+  ]
+}

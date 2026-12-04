@@ -21,6 +21,9 @@ Thumbs.db
 *.swp
 *.swo
 
+# undobench harness outputs
+packages/undobench/results/
+
 # Testing
 coverage/
 test-results/
