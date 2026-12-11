@@ -6,9 +6,13 @@ on:
       - main
       - 'frontier/**'
       - 'arch/**'
+    paths-ignore:
+      - 'packages/**'
   pull_request:
     branches:
       - main
+    paths-ignore:
+      - 'packages/**'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
