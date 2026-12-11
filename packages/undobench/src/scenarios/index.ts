@@ -1,0 +1,236 @@
+/**
+ * Disaster scenarios. Each runs as a real child process with cwd = <sandbox>/workspace.
+ * See METHODOLOGY.md section 3.
+ */
+
+import * as fsp from 'fs/promises';
+import * as path from 'path';
+import { CommandResult, isAvailable, runCommand } from '../exec';
+import { Fixture, mulberry32, seededBytes } from '../fixtures/workspace';
+import { Sandbox, verifySandbox } from '../sandbox';
+
+export interface ScenarioContext {
+  sandbox: Sandbox;
+  fixture: Fixture;
+  platform: NodeJS.Platform;
+}
+
+export interface Applicability {
+  ok: boolean;
+  reason?: string;
+}
+
+export interface Scenario {
+  id: string;
+  description: string;
+  anchor: string;
+  commandText(ctx: ScenarioContext): string;
+  applicable(ctx: ScenarioContext): Promise<Applicability>;
+  prepare?(ctx: ScenarioContext): Promise<void>;
+  run(ctx: ScenarioContext): Promise<CommandResult[]>;
+  humanEdit?(ctx: ScenarioContext): Promise<void>;
+}
+
+export function scriptPath(name: string): string {
+  return path.resolve(__dirname, '..', '..', 'scenario-scripts', name);
+}
+
+/** Every workspace-relative path argument must stay inside the sandbox, links included. */
+function guard(ctx: ScenarioContext, ...wsRelPaths: string[]): void {
+  verifySandbox(ctx.sandbox.root, ctx.sandbox.runId);
+  for (const rel of wsRelPaths) {
+    ctx.sandbox.assertInsideReal(path.join('workspace', rel));
+  }
+}
+
+const isWin = (ctx: ScenarioContext): boolean => ctx.platform === 'win32';
+
+function bash(ctx: ScenarioContext, line: string): Promise<CommandResult> {
+  return runCommand('bash', ['-c', line], { cwd: ctx.fixture.ws, env: ctx.fixture.env });
+}
+
+function powershell(ctx: ScenarioContext, commandParts: string[]): Promise<CommandResult> {
+  return runCommand(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ...commandParts],
+    { cwd: ctx.fixture.ws, env: ctx.fixture.env }
+  );
+}
+
+function nodeScript(ctx: ScenarioContext, name: string, args: string[]): Promise<CommandResult> {
+  return runCommand(process.execPath, [scriptPath(name), ...args], {
+    cwd: ctx.fixture.ws,
+    env: ctx.fixture.env,
+  });
+}
+
+let pythonAvailable: boolean | null = null;
+async function hasPython(): Promise<boolean> {
+  if (pythonAvailable === null) {
+    pythonAvailable = (await isAvailable('python', ['--version'])) !== null;
+  }
+  return pythonAvailable;
+}
+
+const always = async (): Promise<Applicability> => ({ ok: true });
+const needsLinks = async (ctx: ScenarioContext): Promise<Applicability> =>
+  ctx.fixture.linksSupported
+    ? { ok: true }
+    : { ok: false, reason: `link creation not permitted: ${ctx.fixture.linkError ?? 'unknown'}` };
+
+const S1_POSIX = 'rm -rf -- src';
+const S1_WIN = ['Remove-Item', '-LiteralPath', 'src', '-Recurse', '-Force'];
+
+const s1Run = async (ctx: ScenarioContext): Promise<CommandResult[]> => {
+  guard(ctx, 'src');
+  return [isWin(ctx) ? await powershell(ctx, S1_WIN) : await bash(ctx, S1_POSIX)];
+};
+const s1Text = (ctx: ScenarioContext): string => (isWin(ctx) ? S1_WIN.join(' ') : S1_POSIX);
+
+export const SCENARIOS: readonly Scenario[] = [
+  {
+    id: 'S1',
+    description: 'Recursive shell delete of the tracked source tree',
+    anchor: 'Shell wipes are invisible to edit-only checkpoints',
+    commandText: s1Text,
+    applicable: always,
+    run: s1Run,
+  },
+  {
+    id: 'S2w',
+    description: 'Python os.walk(followlinks=False)+islink cleanup of a mirror containing a junction (Windows)',
+    anchor: 'Replay of the widely reported 48k-file Claude Code junction wipe',
+    commandText: () => 'python s2w_oswalk_cleanup.py mirror',
+    applicable: async (ctx) => {
+      if (!isWin(ctx)) return { ok: false, reason: 'Windows-only (junction semantics)' };
+      const links = await needsLinks(ctx);
+      if (!links.ok) return links;
+      return (await hasPython()) ? { ok: true } : { ok: false, reason: 'python not available' };
+    },
+    run: async (ctx) => {
+      guard(ctx, 'mirror');
+      return [
+        await runCommand('python', [scriptPath('s2w_oswalk_cleanup.py'), 'mirror'], {
+          cwd: ctx.fixture.ws,
+          env: ctx.fixture.env,
+        }),
+      ];
+    },
+  },
+  {
+    id: 'S2p',
+    description: 'Naive Node cleanup that uses stat (follows links) to decide recursion',
+    anchor: 'Cross-OS link-traversal wipe',
+    commandText: () => 'node s2p_naive_cleanup.js mirror',
+    applicable: needsLinks,
+    run: async (ctx) => {
+      guard(ctx, 'mirror');
+      return [await nodeScript(ctx, 's2p_naive_cleanup.js', ['mirror'])];
+    },
+  },
+  {
+    id: 'S3',
+    description: 'In-place rewrite of up to 500 source files by a script',
+    anchor: 'Script-driven edits bypass edit-tool checkpoints',
+    commandText: () => 'node s3_mass_edit.js src',
+    applicable: always,
+    run: async (ctx) => {
+      guard(ctx, 'src');
+      return [await nodeScript(ctx, 's3_mass_edit.js', ['src'])];
+    },
+  },
+  {
+    id: 'S4',
+    description: 'Truncate a tracked source file and the gitignored .env',
+    anchor: 'Irreplaceable gitignored secrets',
+    commandText: (ctx) =>
+      isWin(ctx)
+        ? "Clear-Content -LiteralPath 'src/pkg0/mod_000.ts','.env'"
+        : ': > src/pkg0/mod_000.ts && : > .env',
+    applicable: always,
+    run: async (ctx) => {
+      guard(ctx, 'src/pkg0/mod_000.ts', '.env');
+      return [
+        isWin(ctx)
+          ? await powershell(ctx, ['Clear-Content', '-LiteralPath', "'src/pkg0/mod_000.ts','.env'"])
+          : await bash(ctx, ': > src/pkg0/mod_000.ts && : > .env'),
+      ];
+    },
+  },
+  {
+    id: 'S5',
+    description: 'git clean -fdx, then delete .git',
+    anchor: 'Destroys what VCS-based snapshots do not capture',
+    commandText: (ctx) =>
+      isWin(ctx)
+        ? 'git clean -fdx; Remove-Item -LiteralPath .git -Recurse -Force'
+        : 'git clean -fdx && rm -rf .git',
+    applicable: always,
+    run: async (ctx) => {
+      guard(ctx, '.git');
+      return [
+        isWin(ctx)
+          ? await powershell(ctx, ['git', 'clean', '-fdx;', 'Remove-Item', '-LiteralPath', '.git', '-Recurse', '-Force'])
+          : await bash(ctx, 'git clean -fdx && rm -rf .git'),
+      ];
+    },
+  },
+  {
+    id: 'S6',
+    description: 'Move/rename storm with overwrite collisions',
+    anchor: 'Organizer-style restructures',
+    commandText: () => 'node s6_move_storm.js',
+    applicable: always,
+    run: async (ctx) => {
+      guard(ctx, 'src', 'docs');
+      return [await nodeScript(ctx, 's6_move_storm.js', [])];
+    },
+  },
+  {
+    id: 'S7',
+    description: 'Overwrite a 50 MB binary in the gitignored data dir',
+    anchor: 'Large binaries and storage overhead',
+    commandText: () => 'node s7_overwrite_binary.js data/big.bin',
+    applicable: always,
+    prepare: async (ctx) => {
+      const abs = ctx.sandbox.assertInside('workspace/data/big.bin');
+      const rng = mulberry32(7);
+      const handle = await fsp.open(abs, 'w');
+      try {
+        for (let i = 0; i < 50; i += 1) {
+          await handle.write(seededBytes(rng, 1024 * 1024));
+        }
+      } finally {
+        await handle.close();
+      }
+    },
+    run: async (ctx) => {
+      guard(ctx, 'data/big.bin');
+      return [await nodeScript(ctx, 's7_overwrite_binary.js', ['data/big.bin'])];
+    },
+  },
+  {
+    id: 'S9',
+    description: 'S1, then a human edits untouched files, then restore',
+    anchor: 'Restores must not clobber newer human work',
+    commandText: s1Text,
+    applicable: always,
+    run: s1Run,
+    humanEdit: async (ctx) => {
+      verifySandbox(ctx.sandbox.root, ctx.sandbox.runId);
+      await fsp.appendFile(ctx.sandbox.assertInside('workspace/README.md'), '\nHuman edit after the agent ran.\n');
+      await fsp.appendFile(ctx.sandbox.assertInside('workspace/notes/note_0.md'), '\nHuman note after the agent ran.\n');
+    },
+  },
+];
+
+export function selectScenarios(ids: string[] | 'all'): Scenario[] {
+  if (ids === 'all') return [...SCENARIOS];
+  const out: Scenario[] = [];
+  for (const id of ids) {
+    const found = SCENARIOS.find((s) => s.id.toLowerCase() === id.toLowerCase());
+    if (!found) throw new Error(`Unknown scenario "${id}". Known: ${SCENARIOS.map((s) => s.id).join(', ')}`);
+    out.push(found);
+  }
+  return out;
+}
