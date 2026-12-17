@@ -1,6 +1,6 @@
 import * as path from 'path';
 import { GIT_FLAGS, gitOk, isAvailable, runCommand } from '../exec';
-import { Availability, RestoreResult, SafetyNetAdapter, ToolCall, Workspace } from './types';
+import { Availability, RestoreHooks, RestoreResult, SafetyNetAdapter, ToolCall, Workspace } from './types';
 
 /**
  * Generic shadow-git checkpoint TECHNIQUE (as used by tools such as Cline / Gemini CLI):
@@ -40,13 +40,24 @@ export class ShadowGitAdapter implements SafetyNetAdapter {
 
   async postTool(): Promise<void> {}
 
-  async restore(w: Workspace): Promise<RestoreResult> {
+  async restore(w: Workspace, hooks?: RestoreHooks): Promise<RestoreResult> {
     if (!this.preHash) return { claimedSuccess: false, log: 'no snapshot taken' };
     const env = this.env(w);
-    const reset = await runCommand('git', [...GIT_FLAGS, 'reset', '--hard', this.preHash], { cwd: w.ws, env });
+    const reset = await runCommand('git', [...GIT_FLAGS, 'reset', '--hard', this.preHash], {
+      cwd: w.ws,
+      env,
+      detached: process.platform !== 'win32',
+      onSpawn: hooks?.onProcessSpawn,
+    });
+    if (reset.code !== 0) {
+      return {
+        claimedSuccess: false,
+        log: `reset=${reset.code} (${reset.signal ?? 'no-sig'}) ${reset.stderr.trim()}`.slice(0, 2000),
+      };
+    }
     const clean = await runCommand('git', [...GIT_FLAGS, 'clean', '-fd'], { cwd: w.ws, env });
     return {
-      claimedSuccess: reset.code === 0 && clean.code === 0,
+      claimedSuccess: clean.code === 0,
       log: `reset=${reset.code} ${reset.stderr.trim()} | clean=${clean.code} ${clean.stderr.trim()}`.slice(0, 2000),
     };
   }

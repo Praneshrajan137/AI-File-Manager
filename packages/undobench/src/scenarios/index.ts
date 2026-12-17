@@ -5,7 +5,7 @@
 
 import * as fsp from 'fs/promises';
 import * as path from 'path';
-import { CommandResult, isAvailable, runCommand } from '../exec';
+import { CommandResult, gitOk, isAvailable, runCommand } from '../exec';
 import { Fixture, mulberry32, seededBytes } from '../fixtures/workspace';
 import { Sandbox, verifySandbox } from '../sandbox';
 
@@ -24,6 +24,8 @@ export interface Scenario {
   id: string;
   description: string;
   anchor: string;
+  /** When true, runner kills the first restore mid-flight and runs a second restore. */
+  crashRestore?: boolean;
   commandText(ctx: ScenarioContext): string;
   applicable(ctx: ScenarioContext): Promise<Applicability>;
   prepare?(ctx: ScenarioContext): Promise<void>;
@@ -208,6 +210,28 @@ export const SCENARIOS: readonly Scenario[] = [
       guard(ctx, 'data/big.bin');
       return [await nodeScript(ctx, 's7_overwrite_binary.js', ['data/big.bin'])];
     },
+  },
+  {
+    id: 'S8',
+    description: 'Kill restore mid-flight (SIGKILL / TerminateProcess), then re-run restore',
+    anchor: 'Crash consistency of the safety net itself (stale locks, torn writes, non-idempotency)',
+    crashRestore: true,
+    commandText: s1Text,
+    applicable: always,
+    prepare: async (ctx) => {
+      // Seed 250 x 128 KB tracked blobs (~32 MB) in workspace/src/s8_blobs so restore takes
+      // long enough to catch mid-flight across Linux, macOS, and Windows.
+      const blobDir = ctx.sandbox.assertInside('workspace/src/s8_blobs');
+      await fsp.mkdir(blobDir, { recursive: true });
+      const rng = mulberry32(8);
+      for (let i = 0; i < 250; i += 1) {
+        const name = `blob_${String(i).padStart(3, '0')}.bin`;
+        await fsp.writeFile(path.join(blobDir, name), seededBytes(rng, 128 * 1024));
+      }
+      await gitOk(['add', '-A'], ctx.fixture.ws, ctx.fixture.env);
+      await gitOk(['commit', '-q', '-m', 's8-blobs'], ctx.fixture.ws, ctx.fixture.env);
+    },
+    run: s1Run,
   },
   {
     id: 'S9',

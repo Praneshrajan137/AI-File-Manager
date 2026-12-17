@@ -2,11 +2,12 @@
  * exec.ts - Bounded child-process execution with isolated git configuration.
  */
 
-import { spawn } from 'child_process';
+import { ChildProcess, spawn, spawnSync } from 'child_process';
 import * as path from 'path';
 
 export interface CommandResult {
   code: number | null;
+  signal: NodeJS.Signals | null;
   stdout: string;
   stderr: string;
   timedOut: boolean;
@@ -14,12 +15,21 @@ export interface CommandResult {
   durationMs: number;
 }
 
+export interface RunCommandOptions {
+  cwd: string;
+  env?: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+  stdinData?: string;
+  detached?: boolean;
+  onSpawn?: (child: ChildProcess) => void;
+}
+
 const MAX_CAPTURE = 64 * 1024;
 
 export function runCommand(
   file: string,
   args: string[],
-  opts: { cwd: string; env?: NodeJS.ProcessEnv; timeoutMs?: number }
+  opts: RunCommandOptions
 ): Promise<CommandResult> {
   return new Promise((resolve) => {
     const started = Date.now();
@@ -28,25 +38,40 @@ export function runCommand(
     let timedOut = false;
     let settled = false;
 
-    const finish = (code: number | null, spawnError?: string): void => {
+    const finish = (
+      code: number | null,
+      signal: NodeJS.Signals | null,
+      spawnError?: string
+    ): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve({ code, stdout, stderr, timedOut, spawnError, durationMs: Date.now() - started });
+      resolve({
+        code,
+        signal,
+        stdout,
+        stderr,
+        timedOut,
+        spawnError,
+        durationMs: Date.now() - started,
+      });
     };
 
-    let child: ReturnType<typeof spawn>;
+    const useStdin = opts.stdinData !== undefined;
+    let child: ChildProcess;
     try {
       child = spawn(file, args, {
         cwd: opts.cwd,
         env: opts.env ?? process.env,
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: [useStdin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
         windowsHide: true,
         shell: false,
+        detached: opts.detached ?? false,
       });
     } catch (error: unknown) {
       resolve({
         code: null,
+        signal: null,
         stdout: '',
         stderr: '',
         timedOut: false,
@@ -56,9 +81,18 @@ export function runCommand(
       return;
     }
 
+    opts.onSpawn?.(child);
+
+    if (useStdin && child.stdin) {
+      child.stdin.on('error', () => {
+        // Child may exit before consuming stdin
+      });
+      child.stdin.end(opts.stdinData);
+    }
+
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill('SIGKILL');
+      killProcessTree(child);
     }, opts.timeoutMs ?? 120_000);
 
     child.stdout?.on('data', (d: Buffer) => {
@@ -67,9 +101,44 @@ export function runCommand(
     child.stderr?.on('data', (d: Buffer) => {
       if (stderr.length < MAX_CAPTURE) stderr += d.toString();
     });
-    child.on('error', (err) => finish(null, err.message));
-    child.on('close', (code) => finish(code));
+    child.on('error', (err) => finish(null, null, err.message));
+    child.on('close', (code, signal) => finish(code, signal));
   });
+}
+
+/** Hard-terminate a child and any grandchildren (POSIX process group or Win32 process tree). */
+export function killProcessTree(child: ChildProcess): void {
+  const pid = child.pid;
+  if (!pid) {
+    child.kill('SIGKILL');
+    return;
+  }
+  if (process.platform === 'win32') {
+    try {
+      spawnSync('taskkill', ['/F', '/T', '/PID', String(pid)], {
+        stdio: 'ignore',
+        windowsHide: true,
+        timeout: 5000,
+      });
+    } catch {
+      // Fallback below
+    }
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      // Already exited
+    }
+    return;
+  }
+  try {
+    process.kill(-pid, 'SIGKILL');
+  } catch {
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      // Already exited
+    }
+  }
 }
 
 /** Git flags applied to every harness git invocation (fixture + adapters). */
@@ -116,7 +185,11 @@ export async function gitOk(
   return result;
 }
 
-export async function isAvailable(file: string, args: string[]): Promise<CommandResult | null> {
-  const result = await runCommand(file, args, { cwd: process.cwd(), timeoutMs: 15_000 });
+export async function isAvailable(
+  file: string,
+  args: string[],
+  env?: NodeJS.ProcessEnv
+): Promise<CommandResult | null> {
+  const result = await runCommand(file, args, { cwd: process.cwd(), env, timeoutMs: 15_000 });
   return result.code === 0 ? result : null;
 }
