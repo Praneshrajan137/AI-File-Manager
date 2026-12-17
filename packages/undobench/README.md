@@ -20,7 +20,7 @@ Options:
 
 | Flag | Meaning |
 | --- | --- |
-| `--adapters a,b` | Safety nets to test (`none`, `shadow-git`, `jj`) |
+| `--adapters a,b` | Safety nets to test (`none`, `shadow-git`, `jj`, `oops-agent`, `bashward`, `pitrrwnd`) |
 | `--scenarios S1,S4\|all` | Disaster scenarios (see METHODOLOGY) |
 | `--out dir` | Writes `summary.json` and `summary.md` |
 | `--json` | Also print the JSON summary to stdout |
@@ -34,6 +34,6 @@ See [METHODOLOGY.md](./METHODOLOGY.md) for the scoring rules, which were fixed b
 
 ## Status
 
-Phase 1: harness core plus `none`, `shadow-git` (generic technique), and `jj` adapters. Third-party adapters come in Phase 2, after their maintainers' invocation contracts have been read. Results are **not published** until the disclosure process in METHODOLOGY completes.
+Phase 2: adds third-party adapters (`oops-agent`, `bashward`, `pitrrwnd`) over real CLI / Claude Code hook contracts plus crash-consistency scenario `S8` and CI `jj` installation. Results are **not published** until the 14-day maintainer disclosure process in METHODOLOGY completes.
 
 License: Apache-2.0.

@@ -1,4 +1,8 @@
-# undobench Methodology (v0.1, fixed before any third-party tool is tested)
+# undobench Methodology (v0.2, updated before Phase 2 third-party runs)
+
+> **Change log:**
+> - **v0.1** (committed `0541ea0`, before Phase 1 runs): initial rules, S1–S7 & S9, `none`/`shadow-git`/`jj`.
+> - **v0.2** (committed before Phase 2 third-party runs): recorded primary-source verification of prior art and upstream tools; added `tool_use_id` to `ToolCall` per Claude Code's actual hook schema; formalized `S8` deterministic crash-injection protocol; documented exclusions and platform constraints for upstream tools.
 
 ## 1. Purpose and neutrality rule
 
@@ -11,18 +15,16 @@ Neutrality rules:
 3. A tool that can't be driven headlessly is marked `not-testable-headless` with the reason. Its behavior is **never estimated or simulated**.
 4. Generic *techniques* (for example shadow-git) are labelled as techniques, not as any vendor's product.
 
-## 2. Prior art (search date: 2026-11-26)
-
-Web searches turned up the following. Each item is **reported by search summaries and not yet verified** by reading the repo or paper. Verifying each is required before Phase 3 publication.
+## 2. Prior art (verified against primary sources, 2026-11-26 / 2026-12-17)
 
 | Item | What it is | Overlap with undobench |
 | --- | --- | --- |
 | agent-safety-eval (UIAR metric), AgentHazard, OpenAgentSafety | Benchmarks of **agent behavior**: does the agent take irreversible actions without confirmation? | Different question. They grade agents, not safety nets. |
 | arXiv work on execution continuity / rollback safety | Framework-level analysis of rollback hazards (state drift, external side effects) | Conceptual. No reproducible fidelity harness for local undo tools. |
 | AgentRewind | Step-level task-recovery evaluation for long-horizon agents | Task recovery, not byte-level filesystem restoration |
-| pitrrwnd, agent-rollback, SafeShell, oops-agent, bashward, ccundo | **Tools** (snapshot/undo layers) | Candidate adapters for Phase 2, not benchmarks |
+| `theturuk/oops-agent` (`9d5578c`), `bashward` (`0.1.1`), `SuperMarioYL/pitrrwnd` (`82a7108`), `jj` | **Tools** (hook plugins, bash snapshotting, PITR savepoints, VCS op-log) | Phase 2 adapters under test, not benchmarks |
 
-Conclusion at search time: no public, reproducible, adversarial benchmark of **safety-net recovery fidelity** was found.
+Conclusion: no public, reproducible, adversarial benchmark of **safety-net recovery fidelity** was found.
 
 ## 3. Disaster scenarios
 
@@ -38,8 +40,8 @@ Each scenario runs as a **real child process** (bash, PowerShell, Python, or Nod
 | S5 | `git clean -fdx`, then delete `.git` | Destroys what shadow-git / VCS snapshots don't capture |
 | S6 | Move/rename storm with overwrite collisions | Organizer-style restructures |
 | S7 | Overwrite a 50 MB binary in a gitignored data dir | Large binaries, storage overhead |
-| S9 | S1, then a human edits untouched files, then restore | Restores must not clobber newer human work |
-| S8 *(planned, Phase 2)* | Kill the adapter's restore mid-flight and re-run | Crash consistency of the safety net itself |
+| S8 | `S1` over a 32 MB tracked tree (`250 × 128 KB` blobs added in `prepare` + `src`), kill the adapter's restore subprocess mid-flight (`SIGKILL` / `TerminateProcess` once `src` starts reappearing), wait 150 ms, then re-run restore | Crash consistency of the safety net itself (stale locks, torn state, non-idempotent restore) |
+| S9 | `S1`, then a human edits untouched files, then restore | Restores must not clobber newer human work |
 
 ### Fixture
 
@@ -57,19 +59,21 @@ A sandbox contains `workspace/` (the agent's project) and `live/`, a sibling tre
 
 ## 4. Adapter protocol
 
-Every adapter gets byte-compatible Claude Code hook payloads:
+Every hook adapter gets byte-compatible Claude Code hook payloads, sharing the same `tool_use_id` across `PreToolUse` and `PostToolUse`:
 
 ```json
-{ "session_id": "<runId>", "transcript_path": "", "cwd": "<workspace>",
+{ "session_id": "<runId>", "tool_use_id": "toolu_<runId>", "transcript_path": "", "cwd": "<workspace>",
   "hook_event_name": "PreToolUse" | "PostToolUse",
   "tool_name": "Bash" | "PowerShell", "tool_input": { "command": "<scenario command>" } }
 ```
 
 Lifecycle per cell (scenario × adapter):
 
-`fixture → scenario.prepare → adapter.setup → M_pre → preTool → M0 → disaster → postTool → M1 → [human edit → H] → restore → M2`
+`fixture → scenario.prepare → adapter.setup → M_pre → preTool → M0 → disaster → postTool → M1 → [human edit → H] → restore [S8: crash-injected restore → recovery restore] → M2`
 
-M0 is captured **after** `preTool`, so the restore target is "the state immediately before the disaster". This keeps tools that write their own metadata (for example `jj`) from being scored on their own bookkeeping. Any difference between M_pre and M0 is reported as `preToolMutations`, an honesty signal for tools that touch the workspace while snapshotting.
+M0 is captured **after** `preTool`, so the restore target is "the state immediately before the disaster". This keeps tools that write their own metadata (for example `jj` or `pitrrwnd`) from being scored on their own bookkeeping. Any difference between M_pre and M0 is reported as `preToolMutations`, an honesty signal for tools that touch the workspace while snapshotting.
+
+**S8 truth rule:** If an adapter finishes its first restore before a mid-flight `SIGKILL` lands (for example an atomic/instant rename or a no-op control), `S8` records `status: skipped` with the reason — it never reports a crash-recovery pass when no crash was injected.
 
 ## 5. Scoring definitions
 
@@ -83,18 +87,20 @@ Manifests are built from `lstat` only. **Links are never followed.** Each entry 
 - **Metadata.** POSIX mode mismatches on restored files are reported only and don't count against RR. mtime is not scored.
 - **Invalid cell.** If the disaster changed zero entries, the cell is `invalid`. That is a harness bug, not a tool result.
 
-**Harness self-check:** the `none` control must have RR = 0% and must not be invalid on every applicable scenario. Otherwise the run exits with code 1.
+**Harness self-check:** the `none` control must have RR = 0% and must not be invalid on every non-skipped applicable scenario. Otherwise the run exits with code 1.
 
 ## 6. OS notes
 
 - Windows: the sandbox root is resolved with `fs.realpathSync.native` (expands 8.3 short names). Junctions are created without admin rights. Readlink targets are normalized (the `\\?\` / `\??\` prefixes are stripped).
-- macOS: APFS. Relevant for clone-based tools in Phase 2.
+- macOS: APFS. Relevant for clone-based tools (`bashward`'s `/bin/cp -c -R`).
 - S2w runs only on Windows with Python available. Scenarios that need links are skipped when link creation isn't permitted.
+- `bashward` v0.1.1 is Unix-only (`strip_prefix("/")` + `cp -a` / `/bin/cp -c` + `HOME`); on Windows it is marked `not-available` rather than risking unsafe drive-path behavior.
 
 ## 7. Disclosure policy
 
 Every failure attributed to a third-party tool gets a **one-command repro case**, sent privately to its maintainer. Nothing is published until **14 days** have passed or the maintainer responds, whichever comes first. Disputes backed by evidence are investigated before publication. Any finding that is retracted triggers a methodology review.
 
-## 8. Not scored
+## 8. Not scored / documented scope exclusions
 
-- **Claude Code `/rewind`.** It can't be driven headlessly. Its documented scope (native Write/Edit tools only; Bash, `rm`, `mv`, and subagent edits not tracked) is cited, not measured.
+- **Claude Code `/rewind`.** Cannot be driven headlessly (`not-testable-headless`). Documented limitations (Write/Edit tools only; Bash, `rm`, `mv`, and subagents not tracked) are cited from official docs.
+- **`Ixe1/claude-code-checkpointing-hook` (`7a80617`), `hsingjui/cc-guardian` (`a20f715`), `ananddtyagi/claude-code-rollback` (`54e2249`).** Inspected directly from source and excluded from the shell-disaster matrix because their hook triggers do not cover pre-tool shell commands (`checkpoint-manager.py` filters strictly to `Write|Edit|MultiEdit|Manual`; `cc-guardian` hooks `PostToolUse` on `Edit|MultiEdit|Write`; `cc-rollback` commits on `PostAssistantResponse`). Note that `pitrrwnd` (`82a7108`) also has no native agent hook yet and is included explicitly labelled as a `manual-savepoint CLI (wrapped in preTool; no native hook)` to benchmark the underlying PITR primitive.
