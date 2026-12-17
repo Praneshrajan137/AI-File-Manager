@@ -5,11 +5,12 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { clusterDocumentsByVector } from '../../src/llm/services/SemanticClustering';
 import { VectorStore } from '../../src/llm/services/VectorStore';
+import { WorkspaceKnowledgeGraph } from '../../src/main/services/WorkspaceKnowledgeGraph';
 import { PathValidator } from '../../src/main/services/PathValidator';
 import { FileSystemService } from '../../src/main/services/FileSystemService';
 import { OperationJournal } from '../../src/main/services/OperationJournal';
 import { AIOrganizerService } from '../../src/main/services/AIOrganizerService';
-import { setLlmModelConfig } from '../../src/main/services/LlmWorkspaceService';
+import { getWorkspaceRuntime } from '../../src/main/entry/WorkspaceRuntime';
 import { SmartCollectionsLens } from '../../src/renderer/components/Spatial/SmartCollectionsLens';
 import type { IpcMainInvokeEvent } from 'electron';
 
@@ -79,7 +80,10 @@ describe('Stage 2: Genuine Vector Semantic Clustering, Centroids & Loopback Enfo
 
   it('aggregates real LanceDB multi-chunk embeddings into L2-normalized document centroids', async () => {
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pv-stage2-vec-'));
-    const store = new VectorStore({ modelId: 'Xenova/bge-small-en-v1.5' });
+    const store = new VectorStore({
+      modelId: 'Xenova/bge-small-en-v1.5',
+      knowledgeGraphFactory: (kgPath) => new WorkspaceKnowledgeGraph(kgPath),
+    });
     try {
       await store.initialize(tmpDir);
       const docA = path.join(tmpDir, 'alpha.md');
@@ -159,6 +163,7 @@ describe('Stage 2: Genuine Vector Semantic Clustering, Centroids & Loopback Enfo
       const vectorOrganizer = new AIOrganizerService({
         validator,
         operationJournal: journal,
+        clusterVectors: (items) => clusterDocumentsByVector(items, { maxClusters: 6 }).groups,
         getDocumentVectors: async () =>
           new Map<string, number[]>([
             [f1, makeBasisVector(384, 5, 6, 0.01)],
@@ -201,10 +206,10 @@ describe('Stage 2: Genuine Vector Semantic Clustering, Centroids & Loopback Enfo
   it('rejects non-loopback URLs in setLlmModelConfig and renders truthful SmartCollectionsLens mode badges', async () => {
     const fakeEvent = {} as IpcMainInvokeEvent;
     await expect(
-      setLlmModelConfig(fakeEvent, { openAiBaseUrl: 'https://api.openai.com/v1' })
+      getWorkspaceRuntime().setLlmModelConfig(fakeEvent, { openAiBaseUrl: 'https://api.openai.com/v1' })
     ).rejects.toThrow(/Non-local LLM URL rejected/);
     await expect(
-      setLlmModelConfig(fakeEvent, { ollamaUrl: 'http://192.168.1.50:11434' })
+      getWorkspaceRuntime().setLlmModelConfig(fakeEvent, { ollamaUrl: 'http://192.168.1.50:11434' })
     ).rejects.toThrow(/Non-local LLM URL rejected/);
 
     const vecHtml = renderToStaticMarkup(

@@ -1,0 +1,108 @@
+name: rewindbench
+
+on:
+  push:
+    branches:
+      - main
+      - 'frontier/**'
+    paths:
+      - 'packages/rewindbench/**'
+      - '.github/workflows/rewindbench.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  matrix:
+    name: rewindbench (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Setup Go 1.24 (for pitrrwnd)
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+
+      - name: Install Jujutsu (jj)
+        uses: taiki-e/install-action@v2
+        with:
+          tool: jj-cli
+
+      - name: Fetch pinned oops-agent (9d5578c)
+        shell: bash
+        run: |
+          set -e
+          OOPS_DIR="${RUNNER_TEMP}/oops-agent"
+          rm -rf "$OOPS_DIR"
+          git clone -q https://github.com/theturuk/oops-agent.git "$OOPS_DIR"
+          git -C "$OOPS_DIR" checkout -q 9d5578c
+          node -e "const fs=require('fs'),p=require('path'); fs.appendFileSync(process.env.GITHUB_ENV, 'REWINDBENCH_OOPS_SCRIPT='+p.join(process.env.RUNNER_TEMP,'oops-agent','scripts','oops.js')+'\n');"
+
+      - name: Build pinned pitrrwnd (82a7108)
+        shell: bash
+        run: |
+          set -e
+          PITR_SRC="${RUNNER_TEMP}/pitrrwnd"
+          BIN_DIR="${RUNNER_TEMP}/rewindbench-bin"
+          rm -rf "$PITR_SRC"
+          mkdir -p "$BIN_DIR"
+          git clone -q https://github.com/SuperMarioYL/pitrrwnd.git "$PITR_SRC"
+          git -C "$PITR_SRC" checkout -q 82a7108
+          EXT=""
+          if [ "${{ runner.os }}" = "Windows" ]; then EXT=".exe"; fi
+          (cd "$PITR_SRC" && go build -o "${BIN_DIR}/pitr${EXT}" ./cmd/pitr)
+          node -e "const fs=require('fs'),p=require('path'); fs.appendFileSync(process.env.GITHUB_PATH, p.join(process.env.RUNNER_TEMP,'rewindbench-bin')+'\n');"
+
+      - name: Cache bashward binary (Unix)
+        if: runner.os != 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/bashward
+          key: bashward-0.1.1-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install bashward 0.1.1 (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: command -v bashward >/dev/null 2>&1 || cargo install bashward --version 0.1.1 --locked
+
+      - name: Install dependencies (no Electron binary)
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: npm ci
+
+      - name: Build rewindbench
+        run: npx tsc -p packages/rewindbench
+
+      - name: Unit tests
+        run: npx jest -c packages/rewindbench/jest.config.js --runInBand
+
+      - name: Smoke CLI list and repro commands
+        run: |
+          node packages/rewindbench/dist/cli.js list
+          node packages/rewindbench/dist/cli.js repro S6
+
+      - name: Run full disaster matrix
+        run: node packages/rewindbench/dist/cli.js run --adapters none,shadow-git,jj,oops-agent,bashward,pitrrwnd --scenarios all --out packages/rewindbench/results
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rewindbench-results-${{ matrix.os }}
+          path: packages/rewindbench/results
+          retention-days: 14

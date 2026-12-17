@@ -1,0 +1,43 @@
+{
+  "name": "rewindbench",
+  "version": "0.3.0",
+  "private": false,
+  "description": "Neutral, adversarial test harness that replays real AI coding-agent filesystem disasters against undo/checkpoint safety nets and measures what they actually recover.",
+  "license": "Apache-2.0",
+  "author": "Praneshrajan",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Praneshrajan137/AI-File-Manager.git",
+    "directory": "packages/rewindbench"
+  },
+  "bin": {
+    "rewindbench": "dist/cli.js"
+  },
+  "main": "dist/runner.js",
+  "files": [
+    "dist/",
+    "scenario-scripts/",
+    "METHODOLOGY.md",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "jest -c jest.config.js --runInBand",
+    "list": "node dist/cli.js list"
+  },
+  "keywords": [
+    "ai-agents",
+    "claude-code",
+    "checkpoint",
+    "rewind",
+    "undo",
+    "rollback",
+    "benchmark",
+    "safety",
+    "filesystem"
+  ]
+}

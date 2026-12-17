@@ -21,6 +21,9 @@ Thumbs.db
 *.swp
 *.swo
 
+# rewindbench harness outputs
+packages/rewindbench/results/
+
 # Testing
 coverage/
 test-results/
