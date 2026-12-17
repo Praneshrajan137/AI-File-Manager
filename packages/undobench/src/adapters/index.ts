@@ -1,5 +1,8 @@
+import { BashwardAdapter } from './bashward';
 import { JjAdapter } from './jj';
 import { NoneAdapter } from './none';
+import { OopsAgentAdapter } from './oopsAgent';
+import { PitrrwndAdapter } from './pitrrwnd';
 import { ShadowGitAdapter } from './shadowGit';
 import { SafetyNetAdapter } from './types';
 
@@ -8,6 +11,9 @@ export const ADAPTER_FACTORIES: Readonly<Record<string, () => SafetyNetAdapter>>
   none: () => new NoneAdapter(),
   'shadow-git': () => new ShadowGitAdapter(),
   jj: () => new JjAdapter(),
+  'oops-agent': () => new OopsAgentAdapter(),
+  bashward: () => new BashwardAdapter(),
+  pitrrwnd: () => new PitrrwndAdapter(),
 };
 
 export function resolveAdapterIds(ids: string[]): string[] {

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * undobench CLI.
- *   undobench run --adapters none,shadow-git,jj --scenarios all --out results [--json] [--keep-sandbox] [--seed 42]
+ *   undobench run --adapters none,shadow-git,jj,oops-agent,bashward,pitrrwnd --scenarios all --out results [--json] [--keep-sandbox] [--seed 42]
  *
  * Exit 0: harness worked (even if every safety net failed).
  * Exit 1: internal error, or the `none` control did not show real destruction (broken harness).
@@ -27,12 +27,12 @@ interface CliArgs {
 }
 
 const USAGE = `undobench ${UNDOBENCH_VERSION}
-Usage: undobench run [--adapters none,shadow-git,jj] [--scenarios all|S1,S4] [--out results] [--json] [--keep-sandbox] [--seed 42]`;
+Usage: undobench run [--adapters none,shadow-git,jj,oops-agent,bashward,pitrrwnd] [--scenarios all|S1,S4] [--out results] [--json] [--keep-sandbox] [--seed 42]`;
 
 function parseArgs(argv: string[]): CliArgs {
   const args: CliArgs = {
     command: argv[0] ?? '',
-    adapters: ['none', 'shadow-git', 'jj'],
+    adapters: ['none', 'shadow-git', 'jj', 'oops-agent', 'bashward', 'pitrrwnd'],
     scenarios: 'all',
     out: 'results',
     json: false,
