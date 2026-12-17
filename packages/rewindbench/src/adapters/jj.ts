@@ -4,7 +4,7 @@ import { isAvailable, runCommand } from '../exec';
 import { Availability, RestoreHooks, RestoreResult, SafetyNetAdapter, ToolCall, Workspace } from './types';
 
 function jjBin(): string {
-  return process.env.UNDOBENCH_JJ_BIN?.trim() || 'jj';
+  return process.env.REWINDBENCH_JJ_BIN?.trim() || process.env.UNDOBENCH_JJ_BIN?.trim() || 'jj';
 }
 
 /**
@@ -25,7 +25,7 @@ export class JjAdapter implements SafetyNetAdapter {
   }
 
   private env(w: Workspace): NodeJS.ProcessEnv {
-    return { ...w.env, JJ_USER: 'undobench', JJ_EMAIL: 'undobench@example.invalid' };
+    return { ...w.env, JJ_USER: 'rewindbench', JJ_EMAIL: 'rewindbench@example.invalid' };
   }
 
   private async jj(

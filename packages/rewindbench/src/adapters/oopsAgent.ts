@@ -5,7 +5,7 @@ import { isAvailable, runCommand } from '../exec';
 import { Availability, RestoreHooks, RestoreResult, SafetyNetAdapter, ToolCall, Workspace } from './types';
 
 function resolveOopsScript(): string | null {
-  const fromEnv = process.env.UNDOBENCH_OOPS_SCRIPT?.trim();
+  const fromEnv = process.env.REWINDBENCH_OOPS_SCRIPT?.trim() || process.env.UNDOBENCH_OOPS_SCRIPT?.trim();
   if (fromEnv) return fs.existsSync(fromEnv) ? path.resolve(fromEnv) : null;
   const candidate = path.resolve(__dirname, '..', '..', '..', '..', '..', 'oops-agent', 'scripts', 'oops.js');
   return fs.existsSync(candidate) ? candidate : null;
@@ -34,7 +34,7 @@ export class OopsAgentAdapter implements SafetyNetAdapter {
   async available(): Promise<Availability> {
     const script = resolveOopsScript();
     if (!script) {
-      return { ok: false, reason: 'oops-agent not configured (set UNDOBENCH_OOPS_SCRIPT)' };
+      return { ok: false, reason: 'oops-agent not configured (set REWINDBENCH_OOPS_SCRIPT)' };
     }
     const r = await isAvailable(process.execPath, [script, 'help']);
     if (!r) {

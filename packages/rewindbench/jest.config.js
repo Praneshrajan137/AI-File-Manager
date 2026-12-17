@@ -1,4 +1,4 @@
-/** Standalone Jest config for undobench (independent of the root app's jest.config.js). */
+/** Standalone Jest config for rewindbench (independent of the root app's jest.config.js). */
 module.exports = {
   rootDir: __dirname,
   testEnvironment: 'node',

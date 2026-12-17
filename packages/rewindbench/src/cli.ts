@@ -1,23 +1,25 @@
 #!/usr/bin/env node
 /**
- * undobench CLI.
- *   undobench run --adapters none,shadow-git,jj,oops-agent,bashward,pitrrwnd --scenarios all --out results [--json] [--keep-sandbox] [--seed 42]
+ * rewindbench CLI.
+ *   rewindbench run --adapters none,shadow-git,jj,oops-agent,bashward,pitrrwnd --scenarios all --out results [--json] [--keep-sandbox] [--seed 42]
+ *   rewindbench list
+ *   rewindbench repro <S2w|S5|S6|S8|S9|S10|S11>
  *
- * Exit 0: harness worked (even if every safety net failed).
- * Exit 1: internal error, or the `none` control did not show real destruction (broken harness).
+ * Exit 0 (for run): harness succeeded (even if safety nets failed).
+ * Exit 1: internal error or `none` control failed to destroy target data.
  * Exit 2: usage error.
  */
 
 import * as fsp from 'fs/promises';
 import * as path from 'path';
-import { resolveAdapterIds } from './adapters';
+import { ADAPTER_FACTORIES, resolveAdapterIds } from './adapters';
 import { toMarkdown } from './report';
+import { formatRepro, listReproIds } from './repro';
 import { runMatrix } from './runner';
-import { selectScenarios } from './scenarios';
-import { UNDOBENCH_VERSION } from './version';
+import { SCENARIOS, selectScenarios } from './scenarios';
+import { REWINDBENCH_VERSION } from './version';
 
-interface CliArgs {
-  command: string;
+interface RunArgs {
   adapters: string[];
   scenarios: string[] | 'all';
   out: string;
@@ -26,20 +28,22 @@ interface CliArgs {
   seed: number;
 }
 
-const USAGE = `undobench ${UNDOBENCH_VERSION}
-Usage: undobench run [--adapters none,shadow-git,jj,oops-agent,bashward,pitrrwnd] [--scenarios all|S1,S4] [--out results] [--json] [--keep-sandbox] [--seed 42]`;
+const USAGE = `rewindbench ${REWINDBENCH_VERSION}
+Usage:
+  rewindbench run [--adapters none,shadow-git,jj,oops-agent,bashward,pitrrwnd] [--scenarios all|S1,S4] [--out results] [--json] [--keep-sandbox] [--seed 42]
+  rewindbench list
+  rewindbench repro <${listReproIds().join('|')}>`;
 
-function parseArgs(argv: string[]): CliArgs {
-  const args: CliArgs = {
-    command: argv[0] ?? '',
-    adapters: ['none', 'shadow-git', 'jj', 'oops-agent', 'bashward', 'pitrrwnd'],
+function parseRunArgs(argv: string[]): RunArgs {
+  const args: RunArgs = {
+    adapters: Object.keys(ADAPTER_FACTORIES),
     scenarios: 'all',
     out: 'results',
     json: false,
     keepSandbox: false,
     seed: 42,
   };
-  for (let i = 1; i < argv.length; i += 1) {
+  for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     const next = (): string => {
       const v = argv[i + 1];
@@ -60,14 +64,54 @@ function parseArgs(argv: string[]): CliArgs {
   return args;
 }
 
+async function cmdList(): Promise<number> {
+  const lines: string[] = [`rewindbench ${REWINDBENCH_VERSION} (${process.platform}/${process.arch})`, '', 'Adapters:'];
+  for (const [id, make] of Object.entries(ADAPTER_FACTORIES)) {
+    const adapter = make();
+    const avail = await adapter.available();
+    const status = avail.ok ? `available (${avail.version ?? 'ok'})` : `unavailable (${avail.reason ?? 'unknown'})`;
+    lines.push(`  - ${id.padEnd(11)} ${status} — ${adapter.label}`);
+  }
+  lines.push('', 'Scenarios:');
+  for (const s of SCENARIOS) {
+    lines.push(`  - ${s.id.padEnd(4)} ${s.description}`);
+  }
+  process.stdout.write(`${lines.join('\n')}\n`);
+  return 0;
+}
+
+async function cmdRepro(argv: string[]): Promise<number> {
+  const id = argv[0];
+  if (!id) {
+    console.error(`Missing scenario ID. Available repros: ${listReproIds().join(', ')}\n${USAGE}`);
+    return 2;
+  }
+  const out = formatRepro(id);
+  if (!out) {
+    console.error(`No built-in standalone repro for "${id}". Available repros: ${listReproIds().join(', ')}`);
+    return 2;
+  }
+  process.stdout.write(out);
+  return 0;
+}
+
 async function main(): Promise<number> {
-  let args: CliArgs;
+  const argv = process.argv.slice(2);
+  const cmd = argv[0] ?? '';
+  if (cmd === '--help' || cmd === '-h' || cmd === 'help') {
+    process.stdout.write(`${USAGE}\n`);
+    return 0;
+  }
+  if (cmd === 'list') return cmdList();
+  if (cmd === 'repro') return cmdRepro(argv.slice(1));
+  if (cmd !== 'run') {
+    console.error(USAGE);
+    return 2;
+  }
+
+  let args: RunArgs;
   try {
-    args = parseArgs(process.argv.slice(2));
-    if (args.command !== 'run') {
-      console.error(USAGE);
-      return 2;
-    }
+    args = parseRunArgs(argv.slice(1));
     resolveAdapterIds(args.adapters);
   } catch (error: unknown) {
     console.error(`${error instanceof Error ? error.message : String(error)}\n${USAGE}`);
@@ -75,7 +119,7 @@ async function main(): Promise<number> {
   }
 
   const scenarios = selectScenarios(args.scenarios);
-  console.error(`undobench ${UNDOBENCH_VERSION}: ${scenarios.length} scenario(s) x ${args.adapters.length} adapter(s) on ${process.platform}`);
+  console.error(`rewindbench ${REWINDBENCH_VERSION}: ${scenarios.length} scenario(s) x ${args.adapters.length} adapter(s) on ${process.platform}`);
   const summary = await runMatrix({
     adapters: args.adapters,
     scenarios,
@@ -101,11 +145,9 @@ async function main(): Promise<number> {
 }
 
 main().then(
-  (code) => {
-    process.exitCode = code;
-  },
-  (error: unknown) => {
-    console.error(error instanceof Error ? error.stack ?? error.message : String(error));
-    process.exitCode = 1;
+  (code) => process.exit(code),
+  (err) => {
+    console.error(err);
+    process.exit(1);
   }
 );

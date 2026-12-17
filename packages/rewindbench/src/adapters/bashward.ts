@@ -5,7 +5,7 @@ import { isAvailable, runCommand } from '../exec';
 import { Availability, RestoreHooks, RestoreResult, SafetyNetAdapter, ToolCall, Workspace } from './types';
 
 function bashwardBin(): string {
-  return process.env.UNDOBENCH_BASHWARD_BIN?.trim() || 'bashward';
+  return process.env.REWINDBENCH_BASHWARD_BIN?.trim() || process.env.UNDOBENCH_BASHWARD_BIN?.trim() || 'bashward';
 }
 
 /**
@@ -44,7 +44,19 @@ export class BashwardAdapter implements SafetyNetAdapter {
     await fsp.mkdir(this.homeDir(w), { recursive: true });
   }
 
+  private readLogLines(w: Workspace): string[] {
+    const logPath = path.join(this.storeDir(w), 'log.jsonl');
+    if (!fs.existsSync(logPath)) return [];
+    return fs
+      .readFileSync(logPath, 'utf-8')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+  }
+
   async preTool(w: Workspace, call: ToolCall): Promise<void> {
+    const beforeCount = this.readLogLines(w).length;
+    this.txId = null;
     const r = await runCommand(bashwardBin(), ['prebash'], {
       cwd: w.ws,
       env: this.env(w),
@@ -53,17 +65,10 @@ export class BashwardAdapter implements SafetyNetAdapter {
     if (r.code !== 0) {
       throw new Error(`bashward prebash failed (code ${r.code}): ${r.spawnError ?? r.stderr.trim()}`);
     }
-    const logPath = path.join(this.storeDir(w), 'log.jsonl');
-    if (fs.existsSync(logPath)) {
-      const lines = fs
-        .readFileSync(logPath, 'utf-8')
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter(Boolean);
-      if (lines.length > 0) {
-        const last = JSON.parse(lines[lines.length - 1]) as { id?: string };
-        this.txId = last.id ?? null;
-      }
+    const afterLines = this.readLogLines(w);
+    if (afterLines.length > beforeCount) {
+      const last = JSON.parse(afterLines[afterLines.length - 1]) as { id?: string };
+      this.txId = last.id ?? null;
     }
   }
 

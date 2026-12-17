@@ -9,7 +9,7 @@ import { createSandbox, destroySandbox } from '../src/sandbox';
 const LINK_TYPE = process.platform === 'win32' ? 'junction' : 'dir';
 
 function linksSupported(): boolean {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'undobench-linkprobe-'));
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'rewindbench-linkprobe-'));
   try {
     fs.mkdirSync(path.join(base, 't'));
     fs.symlinkSync(path.join(base, 't'), path.join(base, 'l'), LINK_TYPE);

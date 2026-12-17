@@ -43,7 +43,7 @@ describe('sandbox containment', () => {
   });
 
   test('assertInside rejects traversal, absolute outside, sibling prefix and the root itself', () => {
-    const root = path.join(realTmpDir(), 'undobench-fake-root');
+    const root = path.join(realTmpDir(), 'rewindbench-fake-root');
     expect(() => assertInside(root, '..')).toThrow(SandboxEscapeError);
     expect(() => assertInside(root, '../etc')).toThrow(SandboxEscapeError);
     expect(() => assertInside(root, 'a/../../b')).toThrow(SandboxEscapeError);
@@ -59,7 +59,7 @@ describe('sandbox containment', () => {
 
   test('assertInsideReal rejects paths that traverse a link pointing out of the sandbox', async () => {
     const sb = await createSandbox('run-c');
-    const outside = await fsp.mkdtemp(path.join(realTmpDir(), 'undobench-outside-'));
+    const outside = await fsp.mkdtemp(path.join(realTmpDir(), 'rewindbench-outside-'));
     let linked = false;
     try {
       try {

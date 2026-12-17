@@ -146,8 +146,8 @@ export const GIT_FLAGS: readonly string[] = [
   '-c', 'core.autocrlf=false',
   '-c', 'core.longpaths=true',
   '-c', 'core.safecrlf=false',
-  '-c', 'user.name=undobench',
-  '-c', 'user.email=undobench@example.invalid',
+  '-c', 'user.name=rewindbench',
+  '-c', 'user.email=rewindbench@example.invalid',
   '-c', 'commit.gpgsign=false',
   '-c', 'init.defaultBranch=main',
 ];

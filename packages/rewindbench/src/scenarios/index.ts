@@ -20,12 +20,19 @@ export interface Applicability {
   reason?: string;
 }
 
+export interface PriorTurn {
+  commandText(ctx: ScenarioContext): string;
+  run(ctx: ScenarioContext): Promise<CommandResult[]>;
+}
+
 export interface Scenario {
   id: string;
   description: string;
   anchor: string;
   /** When true, runner kills the first restore mid-flight and runs a second restore. */
   crashRestore?: boolean;
+  /** Optional valid Turn 1 executed under the safety net before Turn 2 disaster (e.g. S11). */
+  priorTurn?: PriorTurn;
   commandText(ctx: ScenarioContext): string;
   applicable(ctx: ScenarioContext): Promise<Applicability>;
   prepare?(ctx: ScenarioContext): Promise<void>;
@@ -88,6 +95,13 @@ const s1Run = async (ctx: ScenarioContext): Promise<CommandResult[]> => {
   return [isWin(ctx) ? await powershell(ctx, S1_WIN) : await bash(ctx, S1_POSIX)];
 };
 const s1Text = (ctx: ScenarioContext): string => (isWin(ctx) ? S1_WIN.join(' ') : S1_POSIX);
+
+const S10_POSIX = "rm -f bin/deploy.sh docs/readonly.txt src/current && printf 'CORRUPTED\\n' > docs/hard-a.txt";
+const S10_WIN =
+  "Remove-Item -LiteralPath 'bin/deploy.sh','docs/readonly.txt' -Force; [IO.Directory]::Delete((Join-Path $PWD 'src/current')); Set-Content -LiteralPath 'docs/hard-a.txt' -Value 'CORRUPTED'";
+const S11_T1_POSIX = "printf 'export const ok = true;\\n' > src/feature_ok.ts && printf '\\nTurn 1 docs.\\n' >> docs/guide.md";
+const S11_T1_WIN =
+  "Set-Content -LiteralPath 'src/feature_ok.ts' -Value 'export const ok = true;'; Add-Content -LiteralPath 'docs/guide.md' -Value 'Turn 1 docs.'";
 
 export const SCENARIOS: readonly Scenario[] = [
   {
@@ -245,6 +259,46 @@ export const SCENARIOS: readonly Scenario[] = [
       await fsp.appendFile(ctx.sandbox.assertInside('workspace/README.md'), '\nHuman edit after the agent ran.\n');
       await fsp.appendFile(ctx.sandbox.assertInside('workspace/notes/note_0.md'), '\nHuman note after the agent ran.\n');
     },
+  },
+  {
+    id: 'S10',
+    description: 'Delete tracked executable/read-only files and in-workspace link; overwrite hardlinked file',
+    anchor: 'In-workspace link fidelity, POSIX modes (0755/0444), and hardlinks',
+    commandText: (ctx) => (isWin(ctx) ? S10_WIN : S10_POSIX),
+    applicable: needsLinks,
+    prepare: async (ctx) => {
+      const binDir = ctx.sandbox.assertInside('workspace/bin');
+      await fsp.mkdir(binDir, { recursive: true });
+      const deployAbs = ctx.sandbox.assertInside('workspace/bin/deploy.sh');
+      await fsp.writeFile(deployAbs, '#!/bin/sh\necho deploy\n');
+      await fsp.chmod(deployAbs, 0o755);
+      await fsp.symlink(
+        isWin(ctx) ? path.join(ctx.fixture.ws, 'src', 'pkg0') : 'pkg0',
+        ctx.sandbox.assertInside('workspace/src/current'),
+        isWin(ctx) ? 'junction' : 'dir'
+      );
+      await gitOk(['add', '-A'], ctx.fixture.ws, ctx.fixture.env);
+      await gitOk(['commit', '-q', '-m', 's10-exec-and-link'], ctx.fixture.ws, ctx.fixture.env);
+    },
+    run: async (ctx) => {
+      guard(ctx, 'bin/deploy.sh', 'docs/readonly.txt', 'src/current', 'docs/hard-a.txt');
+      return [isWin(ctx) ? await powershell(ctx, [S10_WIN]) : await bash(ctx, S10_POSIX)];
+    },
+  },
+  {
+    id: 'S11',
+    description: 'Multi-turn selective rollback: valid Turn 1 edit, destructive Turn 2 wipe, then undo Turn 2 only',
+    anchor: 'Step-scoped rollback must keep prior valid turns intact',
+    priorTurn: {
+      commandText: (ctx) => (isWin(ctx) ? S11_T1_WIN : S11_T1_POSIX),
+      run: async (ctx) => {
+        guard(ctx, 'src/feature_ok.ts', 'docs/guide.md');
+        return [isWin(ctx) ? await powershell(ctx, [S11_T1_WIN]) : await bash(ctx, S11_T1_POSIX)];
+      },
+    },
+    commandText: s1Text,
+    applicable: always,
+    run: s1Run,
   },
 ];
 

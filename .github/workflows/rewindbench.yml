@@ -1,4 +1,4 @@
-name: undobench
+name: rewindbench
 
 on:
   push:
@@ -6,8 +6,8 @@ on:
       - main
       - 'frontier/**'
     paths:
-      - 'packages/undobench/**'
-      - '.github/workflows/undobench.yml'
+      - 'packages/rewindbench/**'
+      - '.github/workflows/rewindbench.yml'
   workflow_dispatch:
 
 concurrency:
@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   matrix:
-    name: undobench (${{ matrix.os }})
+    name: rewindbench (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     strategy:
@@ -51,14 +51,14 @@ jobs:
           rm -rf "$OOPS_DIR"
           git clone -q https://github.com/theturuk/oops-agent.git "$OOPS_DIR"
           git -C "$OOPS_DIR" checkout -q 9d5578c
-          node -e "const fs=require('fs'),p=require('path'); fs.appendFileSync(process.env.GITHUB_ENV, 'UNDOBENCH_OOPS_SCRIPT='+p.join(process.env.RUNNER_TEMP,'oops-agent','scripts','oops.js')+'\n');"
+          node -e "const fs=require('fs'),p=require('path'); fs.appendFileSync(process.env.GITHUB_ENV, 'REWINDBENCH_OOPS_SCRIPT='+p.join(process.env.RUNNER_TEMP,'oops-agent','scripts','oops.js')+'\n');"
 
       - name: Build pinned pitrrwnd (82a7108)
         shell: bash
         run: |
           set -e
           PITR_SRC="${RUNNER_TEMP}/pitrrwnd"
-          BIN_DIR="${RUNNER_TEMP}/undobench-bin"
+          BIN_DIR="${RUNNER_TEMP}/rewindbench-bin"
           rm -rf "$PITR_SRC"
           mkdir -p "$BIN_DIR"
           git clone -q https://github.com/SuperMarioYL/pitrrwnd.git "$PITR_SRC"
@@ -66,7 +66,7 @@ jobs:
           EXT=""
           if [ "${{ runner.os }}" = "Windows" ]; then EXT=".exe"; fi
           (cd "$PITR_SRC" && go build -o "${BIN_DIR}/pitr${EXT}" ./cmd/pitr)
-          node -e "const fs=require('fs'),p=require('path'); fs.appendFileSync(process.env.GITHUB_PATH, p.join(process.env.RUNNER_TEMP,'undobench-bin')+'\n');"
+          node -e "const fs=require('fs'),p=require('path'); fs.appendFileSync(process.env.GITHUB_PATH, p.join(process.env.RUNNER_TEMP,'rewindbench-bin')+'\n');"
 
       - name: Cache bashward binary (Unix)
         if: runner.os != 'Windows'
@@ -85,19 +85,24 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
         run: npm ci
 
-      - name: Build undobench
-        run: npx tsc -p packages/undobench
+      - name: Build rewindbench
+        run: npx tsc -p packages/rewindbench
 
       - name: Unit tests
-        run: npx jest -c packages/undobench/jest.config.js --runInBand
+        run: npx jest -c packages/rewindbench/jest.config.js --runInBand
+
+      - name: Smoke CLI list and repro commands
+        run: |
+          node packages/rewindbench/dist/cli.js list
+          node packages/rewindbench/dist/cli.js repro S6
 
       - name: Run full disaster matrix
-        run: node packages/undobench/dist/cli.js run --adapters none,shadow-git,jj,oops-agent,bashward,pitrrwnd --scenarios all --out packages/undobench/results
+        run: node packages/rewindbench/dist/cli.js run --adapters none,shadow-git,jj,oops-agent,bashward,pitrrwnd --scenarios all --out packages/rewindbench/results
 
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: undobench-results-${{ matrix.os }}
-          path: packages/undobench/results
+          name: rewindbench-results-${{ matrix.os }}
+          path: packages/rewindbench/results
           retention-days: 14

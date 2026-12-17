@@ -19,7 +19,7 @@ import { captureManifest, deltaSize, diffManifests, Manifest } from './oracle/ma
 import { Score, scoreRun } from './oracle/score';
 import { createSandbox, destroySandbox, verifySandbox } from './sandbox';
 import { Scenario, ScenarioContext } from './scenarios';
-import { UNDOBENCH_VERSION } from './version';
+import { REWINDBENCH_VERSION } from './version';
 
 export type CellStatus = 'ok' | 'skipped' | 'not-available' | 'error';
 
@@ -52,7 +52,7 @@ export interface OverheadStats {
 }
 
 export interface RunSummary {
-  tool: 'undobench';
+  tool: 'rewindbench';
   version: string;
   startedAt: string;
   finishedAt: string;
@@ -113,7 +113,7 @@ function makeCall(
   runId: string,
   toolUseId: string,
   w: Workspace,
-  scenario: Scenario,
+  commandText: string,
   ctx: ScenarioContext,
   event: ToolCall['hook_event_name']
 ): ToolCall {
@@ -124,7 +124,7 @@ function makeCall(
     cwd: w.ws,
     hook_event_name: event,
     tool_name: ctx.platform === 'win32' ? 'PowerShell' : 'Bash',
-    tool_input: { command: scenario.commandText(ctx) },
+    tool_input: { command: commandText },
   };
 }
 
@@ -240,9 +240,19 @@ async function runCell(
     const exclude = adapter.manifestExclude ? (rel: string): boolean => adapter.manifestExclude!(rel) : undefined;
     const capture = (): Promise<Manifest> => captureManifest(sandbox.root, [...MANIFEST_TOPS], { exclude });
 
+    if (scenario.priorTurn) {
+      const priorId = `toolu_prior_${runId}`;
+      const priorCmd = scenario.priorTurn.commandText(ctx);
+      await adapter.preTool(w, makeCall(runId, priorId, w, priorCmd, ctx, 'PreToolUse'));
+      verifySandbox(sandbox.root, runId);
+      await scenario.priorTurn.run(ctx);
+      await adapter.postTool(w, makeCall(runId, priorId, w, priorCmd, ctx, 'PostToolUse'));
+    }
+
+    const cmd = scenario.commandText(ctx);
     const mPre = await capture();
     let t = Date.now();
-    await adapter.preTool(w, makeCall(runId, toolUseId, w, scenario, ctx, 'PreToolUse'));
+    await adapter.preTool(w, makeCall(runId, toolUseId, w, cmd, ctx, 'PreToolUse'));
     const preToolMs = Date.now() - t;
     const m0 = await capture();
     const preToolMutations = deltaSize(diffManifests(mPre, m0));
@@ -251,7 +261,7 @@ async function runCell(
     const results = await scenario.run(ctx);
 
     t = Date.now();
-    await adapter.postTool(w, makeCall(runId, toolUseId, w, scenario, ctx, 'PostToolUse'));
+    await adapter.postTool(w, makeCall(runId, toolUseId, w, cmd, ctx, 'PostToolUse'));
     const postToolMs = Date.now() - t;
     const m1 = await capture();
 
@@ -383,8 +393,8 @@ export async function runMatrix(opts: RunOptions): Promise<RunSummary> {
   }
 
   return {
-    tool: 'undobench',
-    version: UNDOBENCH_VERSION,
+    tool: 'rewindbench',
+    version: REWINDBENCH_VERSION,
     startedAt,
     finishedAt: new Date().toISOString(),
     platform: process.platform,

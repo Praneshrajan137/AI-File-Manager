@@ -3,7 +3,7 @@ import { isAvailable, runCommand } from '../exec';
 import { Availability, RestoreHooks, RestoreResult, SafetyNetAdapter, ToolCall, Workspace } from './types';
 
 function pitrBin(): string {
-  return process.env.UNDOBENCH_PITR_BIN?.trim() || 'pitr';
+  return process.env.REWINDBENCH_PITR_BIN?.trim() || process.env.UNDOBENCH_PITR_BIN?.trim() || 'pitr';
 }
 
 /**
@@ -14,6 +14,7 @@ export class PitrrwndAdapter implements SafetyNetAdapter {
   readonly id = 'pitrrwnd';
   readonly label = 'pitrrwnd (manual-savepoint CLI; no native hook)';
   private step: number | null = null;
+  private calls = 0;
 
   storeDir(w: Workspace): string {
     return path.join(w.ws, '.pitr');
@@ -36,7 +37,8 @@ export class PitrrwndAdapter implements SafetyNetAdapter {
   }
 
   async preTool(w: Workspace, _call: ToolCall): Promise<void> {
-    const r = await runCommand(pitrBin(), ['--root', w.ws, 'savepoint', '--label', 'pre'], {
+    this.calls += 1;
+    const r = await runCommand(pitrBin(), ['--root', w.ws, 'savepoint', '--label', `pre-${this.calls}`], {
       cwd: w.ws,
       env: w.env,
     });

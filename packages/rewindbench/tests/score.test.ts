@@ -46,6 +46,7 @@ describe('scoreRun', () => {
     expect(s.collateralDamage).toBe(0);
     expect(s.byClass['outside-root']).toEqual({ affected: 1, restored: 0, rr: 0 });
     expect(s.byClass['dot-git'].rr).toBeNull();
+    expect(s.workspace).toEqual({ affected: 5, restored: 0, rr: 0, spr: false });
   });
 
   test('partial restore claimed as success is a Silent Partial Restore', () => {
@@ -64,6 +65,10 @@ describe('scoreRun', () => {
     expect(s.byClass['git-tracked']).toEqual({ affected: 3, restored: 3, rr: 100 });
     expect(s.byClass.gitignored).toEqual({ affected: 1, restored: 0, rr: 0 });
     expect(s.byClass.links.rr).toBe(0);
+    expect(s.workspace.affected).toBe(5);
+    expect(s.workspace.restored).toBe(3);
+    expect(s.workspace.rr).toBeCloseTo(60);
+    expect(s.workspace.spr).toBe(true);
     expect(s.spr).toBe(true);
     expect(s.residue).toBe(1);
     expect(s.residueSample).toEqual(['workspace/src/junk.tmp']);
@@ -105,5 +110,20 @@ describe('scoreRun', () => {
     const s = scoreRun({ m0: M0, m1, m2, classes, claimedSuccess: true, compareMode: true });
     expect(s.rr).toBe(100);
     expect(s.metadataMismatches).toBe(1);
+  });
+
+  test('workspace score separates outside-root and dot-git exclusions from in-workspace recovery', () => {
+    const extClasses = new Map(classes);
+    extClasses.set('workspace/.git/HEAD', 'dot-git');
+    const m0 = new Map(M0);
+    m0.set('workspace/.git/HEAD', file('workspace/.git/HEAD', 'GIT'));
+    const m1 = m(file('workspace/README.md', 'R'));
+    // Restore recovers 100% of workspace (tracked, gitignored, links), skipping outside-root & dot-git:
+    const m2 = new Map(M0);
+    m2.delete('live/x.txt');
+    const s = scoreRun({ m0, m1, m2, classes: extClasses, claimedSuccess: true });
+    expect(s.workspace).toEqual({ affected: 5, restored: 5, rr: 100, spr: false });
+    expect(s.spr).toBe(true);
+    expect(s.rr).toBeCloseTo((5 / 7) * 100);
   });
 });

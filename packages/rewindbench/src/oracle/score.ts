@@ -14,6 +14,16 @@ export const ENTRY_CLASSES: readonly EntryClass[] = [
   'links',
 ];
 
+/** Classes strictly inside the workspace boundary (excluding .git/ and external live/ targets). */
+export const WORKSPACE_CLASSES: readonly EntryClass[] = ['git-tracked', 'gitignored', 'links'];
+
+export interface WorkspaceScore {
+  affected: number;
+  restored: number;
+  rr: number | null;
+  spr: boolean;
+}
+
 export interface ClassScore {
   affected: number;
   restored: number;
@@ -38,6 +48,7 @@ export interface Score {
   affected: number;
   restored: number;
   rr: number | null;
+  workspace: WorkspaceScore;
   byClass: Record<EntryClass, ClassScore>;
   collateralDamage: number;
   collateralSample: string[];
@@ -125,11 +136,20 @@ export function scoreRun(input: ScoreInput): Score {
 
   const invalid = affected.length === 0;
   const rr = pct(restored, affected.length);
+  const wsAffected = WORKSPACE_CLASSES.reduce((sum, c) => sum + byClass[c].affected, 0);
+  const wsRestored = WORKSPACE_CLASSES.reduce((sum, c) => sum + byClass[c].restored, 0);
+  const wsRr = pct(wsRestored, wsAffected);
   return {
     invalid,
     affected: affected.length,
     restored,
     rr,
+    workspace: {
+      affected: wsAffected,
+      restored: wsRestored,
+      rr: wsRr,
+      spr: !invalid && claimedSuccess && wsRr !== null && wsRr < 100,
+    },
     byClass,
     collateralDamage,
     collateralSample,

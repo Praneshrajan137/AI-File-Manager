@@ -1,5 +1,5 @@
 /**
- * sandbox.ts - Fail-closed containment for every destructive undobench operation.
+ * sandbox.ts - Fail-closed containment for every destructive rewindbench operation.
  *
  * Invariants:
  *  - A sandbox root is always a realpath'd mkdtemp directory under the real OS temp dir.
@@ -12,14 +12,14 @@ import * as fsp from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 
-export const SENTINEL = '.undobench-sandbox';
+export const SENTINEL = '.rewindbench-sandbox';
 
 export class SandboxEscapeError extends Error {
   constructor(
     readonly candidate: string,
     readonly root: string
   ) {
-    super(`undobench refused a path outside its sandbox: "${candidate}" (sandbox root: "${root}")`);
+    super(`rewindbench refused a path outside its sandbox: "${candidate}" (sandbox root: "${root}")`);
     this.name = 'SandboxEscapeError';
   }
 }
@@ -87,7 +87,7 @@ export async function createSandbox(runId: string): Promise<Sandbox> {
     throw new Error('createSandbox requires a non-empty single-line runId');
   }
   const tmpReal = realTmpDir();
-  const created = await fsp.mkdtemp(path.join(tmpReal, 'undobench-'));
+  const created = await fsp.mkdtemp(path.join(tmpReal, 'rewindbench-'));
   const root = fs.realpathSync.native(created);
   assertInside(tmpReal, root);
   await fsp.writeFile(path.join(root, SENTINEL), runId, 'utf-8');
@@ -106,10 +106,10 @@ export function verifySandbox(root: string, runId: string): void {
   try {
     content = fs.readFileSync(path.join(root, SENTINEL), 'utf-8');
   } catch {
-    throw new Error(`undobench sandbox sentinel missing at ${root}`);
+    throw new Error(`rewindbench sandbox sentinel missing at ${root}`);
   }
   if (content !== runId) {
-    throw new Error(`undobench sandbox sentinel mismatch at ${root}`);
+    throw new Error(`rewindbench sandbox sentinel mismatch at ${root}`);
   }
 }
 
